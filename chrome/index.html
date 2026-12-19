@@ -1,0 +1,91 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https: http:;">
+  <title>EGY Browser</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div id="app">
+  <div id="tabbar">
+    <div id="tabs"></div>
+    <button id="newtab" title="تاب جديد (Ctrl+T)">+</button>
+  </div>
+
+  <div id="toolbar">
+    <div class="navbtns">
+      <button class="ico" data-act="back" title="رجوع">
+        <svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></svg>
+      </button>
+      <button class="ico" data-act="forward" title="تقدّم">
+        <svg viewBox="0 0 24 24"><path d="M9 5l7 7-7 7"/></svg>
+      </button>
+      <button class="ico" data-act="reload" id="reloadBtn" title="تحديث">
+        <svg viewBox="0 0 24 24"><path d="M20 12a8 8 0 1 1-2.34-5.66"/><path d="M20 4v4h-4"/></svg>
+      </button>
+      <button class="ico" data-act="home" title="الرئيسية">
+        <svg viewBox="0 0 24 24"><path d="M3 11l9-7 9 7"/><path d="M6 10v9h12v-9"/></svg>
+      </button>
+    </div>
+
+    <div id="addresswrap">
+      <button id="shield" title="مانع الإعلانات — اضغط لإيقافه على الموقع ده">
+        <svg viewBox="0 0 24 24"><path d="M12 3l7 3v6c0 4.4-3 7.6-7 9-4-1.4-7-4.6-7-9V6l7-3z"/></svg>
+        <b id="blocked">0</b>
+      </button>
+      <span id="lock" title="اتصال آمن">🔒</span>
+      <input id="address" dir="ltr" spellcheck="false" placeholder="ابحث أو اكتب لينك">
+    </div>
+
+    <div class="rightbtns">
+      <button class="ico" id="star" title="أضف للمفضلة">
+        <svg viewBox="0 0 24 24"><path d="M12 4l2.6 5.3 5.9.8-4.3 4.1 1 5.8L12 17.3 6.8 20l1-5.8L3.5 10l5.9-.8L12 4z"/></svg>
+      </button>
+      <button class="ico" id="mediabtn" title="تحميل من الصفحة (يوتيوب والمواقع)">
+        <svg viewBox="0 0 24 24"><path d="M12 4v11"/><path d="M7 11l5 5 5-5"/><path d="M4 20h16"/></svg>
+        <i class="badge" id="mediabadge">0</i>
+      </button>
+      <button class="ico" id="dlbtn" title="التحميلات">
+        <svg viewBox="0 0 24 24"><path d="M4 6h16v12H4z"/><path d="M4 10h16"/><path d="M9 15h6"/></svg>
+        <i class="badge" id="dlbadge">0</i>
+      </button>
+      <button class="ico" id="menubtn" title="القائمة">
+        <svg viewBox="0 0 24 24"><path d="M4 7h16"/><path d="M4 12h16"/><path d="M4 17h16"/></svg>
+      </button>
+    </div>
+  </div>
+
+  <div id="menu" class="hidden">
+    <button data-m="tab:new">تاب جديد <span>Ctrl+T</span></button>
+    <button data-m="tab:new-incognito">تاب خفي <span>Ctrl+Shift+N</span></button>
+    <hr>
+    <button data-m="panel:downloads">التحميلات <span>Ctrl+J</span></button>
+    <button data-m="panel:history">التاريخ <span>Ctrl+H</span></button>
+    <button data-m="panel:bookmarks">المفضلة</button>
+    <button data-m="media">تحميل من الصفحة (جودات)</button>
+    <hr>
+    <button data-m="find">بحث في الصفحة <span>Ctrl+F</span></button>
+    <button data-m="reader">وضع القراءة</button>
+    <button data-m="desktop">وضع الكمبيوتر: <b id="desktopState">مقفول</b></button>
+    <hr>
+    <button data-m="copy">انسخ الرابط</button>
+    <button data-m="panel:settings">الإعدادات</button>
+    <button data-m="panel:about">عن التطبيق والتشخيص</button>
+  </div>
+
+  <div id="panel" class="hidden"></div>
+
+  <div id="findbar" class="hidden">
+    <input id="findinput" placeholder="اكتب كلمة للبحث في الصفحة">
+    <span id="findcount">0/0</span>
+    <button id="findprev" title="السابق">▲</button>
+    <button id="findnext" title="التالي">▼</button>
+    <button id="findclose" title="إغلاق">✕</button>
+  </div>
+
+  <div id="toasts"></div>
+</div>
+<script src="app.js"></script>
+</body>
+</html>

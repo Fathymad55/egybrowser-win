@@ -1,0 +1,11 @@
+node_modules/
+release/
+selftest/
+assets/adhosts.txt
+assets/mal-hosts.txt
+assets/phish-hosts.txt
+assets/easylist.txt
+assets/easyprivacy.txt
+resources/bin/*
+build/icon.png
+*.log

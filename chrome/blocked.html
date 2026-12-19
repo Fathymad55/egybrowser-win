@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<title>موقع خطير — اتحجب</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #12161d; color: #e9eff7;
+    font-family: "Segoe UI", Tahoma, sans-serif; display: grid; place-items: center; }
+  .box { max-width: 640px; padding: 34px; text-align: center; }
+  .icon { font-size: 54px; }
+  h1 { font-size: 22px; margin: 18px 0 8px; }
+  p { color: #9fb0c4; line-height: 1.9; font-size: 14px; }
+  code { direction: ltr; display: inline-block; background: #1c2530; padding: 6px 10px;
+    border-radius: 8px; font-size: 12px; word-break: break-all; }
+  .row { display: flex; gap: 10px; justify-content: center; margin-top: 26px; }
+  button { font-family: inherit; font-size: 13px; padding: 10px 18px; border-radius: 11px;
+    border: 1px solid #2a3646; background: #1d2835; color: #e9eff7; cursor: pointer; }
+  button.primary { background: linear-gradient(180deg, #2ee08a, #11a35c); color: #04240f; border-color: #11a35c; font-weight: 700; }
+</style>
+</head>
+<body>
+  <div class="box">
+    <div class="icon">⚠️</div>
+    <h1>الموقع ده متسجل كموقع ضار</h1>
+    <p>الموقع اللي بتحاول تفتحه موجود في قايمة المواقع المخترقة أو المزيفة (تصيّد). القايمة بتتحدث من مصادر عامة موثوقة.</p>
+    <code id="host"></code>
+    <div class="row">
+      <button class="primary" id="back">رجوع للأمان</button>
+      <button id="cont">متابعة على مسؤوليتي</button>
+    </div>
+  </div>
+<script>
+  const q = new URLSearchParams(location.search)
+  const target = q.get('u') || ''
+  const host = q.get('h') || ''
+  const token = q.get('t') || ''
+  document.getElementById('host').textContent = host
+  document.getElementById('back').addEventListener('click', () => {
+    if (history.length > 1) history.back()
+    else location.href = 'https://www.google.com/'
+  })
+  document.getElementById('cont').addEventListener('click', () => {
+    if (!target) return
+    const sep = target.includes('?') ? '&' : '?'
+    location.href = target + sep + '__egy=' + encodeURIComponent(token)
+  })
+</script>
+</body>
+</html>

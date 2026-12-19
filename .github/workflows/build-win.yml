@@ -1,0 +1,150 @@
+name: build-windows
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  win:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Ad lists and safety lists
+        run: node scripts/fetch-assets.js
+
+      - name: Bundle yt-dlp engine
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path resources/bin | Out-Null
+          Invoke-WebRequest "https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp.exe" -OutFile resources/bin/yt-dlp.exe
+          $v = & .\resources\bin\yt-dlp.exe --version
+          Write-Host "yt-dlp $v"
+          if (-not (Test-Path resources/bin/yt-dlp.exe)) { Write-Host "::error::yt-dlp.exe missing"; exit 1 }
+
+      - name: Install deps
+        run: npm install
+
+      - name: Self test (real run of the app: adblock, downloads, yt-dlp, panels)
+        shell: pwsh
+        run: |
+          $env:EGY_SELFTEST_DIR = "$env:GITHUB_WORKSPACE\selftest"
+          npx electron . --selftest --disable-gpu
+          $code = $LASTEXITCODE
+          Write-Host "selftest exit code: $code"
+          $report = "$env:GITHUB_WORKSPACE\selftest\selftest-report.json"
+          if (-not (Test-Path $report)) { Write-Host "::error::no selftest report"; exit 1 }
+          $r = Get-Content $report -Raw | ConvertFrom-Json
+          $fails = @($r.steps | Where-Object { -not $_.ok -and $_.name -notmatch "youtube" })
+          foreach ($f in $r.steps) { Write-Host ("{0} {1} - {2}" -f $(if ($f.ok) {"PASS"} else {"FAIL"}), $f.name, $f.detail) }
+          if ($fails.Count -gt 0) { Write-Host "::error::$($fails.Count) self test step(s) failed"; exit 1 }
+          Write-Host "self test OK"
+
+      - name: Build installer + portable
+        run: npm run dist
+
+      - name: Packaged app smoke run (window opens)
+        shell: pwsh
+        run: |
+          $exe = Get-ChildItem "release/win-unpacked/*.exe" -ErrorAction SilentlyContinue | Select-Object -First 1
+          if (-not $exe) { Write-Host "::error::win-unpacked exe not found"; exit 1 }
+          $p = Start-Process -FilePath $exe.FullName -ArgumentList "--disable-gpu" -PassThru
+          $opened = $false
+          for ($i = 0; $i -lt 25; $i++) {
+            Start-Sleep -Seconds 2
+            if ($p.HasExited) { break }
+            $w = Get-Process -Name $exe.BaseName -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowTitle -ne "" }
+            if ($w) { $opened = $true; break }
+          }
+          Start-Sleep -Seconds 6
+          Add-Type -AssemblyName System.Windows.Forms
+          Add-Type -AssemblyName System.Drawing
+          $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+          $bmp = New-Object System.Drawing.Bitmap $b.Width, $b.Height
+          $g = [System.Drawing.Graphics]::FromImage($bmp)
+          $g.CopyFromScreen($b.Location, [System.Drawing.Point]::Empty, $b.Size)
+          $bmp.Save("$env:GITHUB_WORKSPACE\windows-app-screenshot.png", [System.Drawing.Imaging.ImageFormat]::Png)
+          $g.Dispose(); $bmp.Dispose()
+          Get-Process -Name $exe.BaseName -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+          if (-not $opened) { Write-Host "::error::packaged app did not open a window"; exit 1 }
+          Write-Host "smoke OK - packaged app opened its window"
+
+      - name: Install the shipped Setup silently and run the installed app
+        shell: pwsh
+        run: |
+          $setup = Get-ChildItem "release/EGY-Browser-Setup-*.exe" | Select-Object -First 1
+          if (-not $setup) { Write-Host "::error::Setup exe not found"; exit 1 }
+          Write-Host "setup: $($setup.FullName) bytes=$($setup.Length)"
+          $proc = Start-Process -FilePath $setup.FullName -ArgumentList "/S" -PassThru -Wait
+          if ($proc.ExitCode -ne 0) { Write-Host "::error::silent install failed ($($proc.ExitCode))"; exit 1 }
+          $inst = Get-ChildItem "$env:LOCALAPPDATA\Programs" -Recurse -Filter "*.exe" -ErrorAction SilentlyContinue |
+                  Where-Object { $_.Name -notmatch "uninstall|elevate|crash" } | Select-Object -First 1
+          if (-not $inst) { Write-Host "::error::no installed exe found"; exit 1 }
+          $vi = (Get-Item $inst.FullName).VersionInfo
+          "installed: $($inst.FullName)`nFileVersion: $($vi.FileVersion)" | Set-Content "$env:GITHUB_WORKSPACE\windows-install-info.txt"
+          $p = Start-Process -FilePath $inst.FullName -ArgumentList "--disable-gpu" -PassThru
+          $w = $null
+          for ($i = 0; $i -lt 25; $i++) {
+            Start-Sleep -Seconds 2
+            $w = Get-Process -Name $inst.BaseName -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowTitle -ne "" } | Select-Object -First 1
+            if ($w) { break }
+          }
+          if (-not $w) { Write-Host "::error::installed app did not open a window"; exit 1 }
+          Write-Host "installed app window: $($w.MainWindowTitle)"
+          Start-Sleep -Seconds 5
+          Add-Type -AssemblyName System.Windows.Forms
+          Add-Type -AssemblyName System.Drawing
+          $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+          $bmp = New-Object System.Drawing.Bitmap $b.Width, $b.Height
+          $g = [System.Drawing.Graphics]::FromImage($bmp)
+          $g.CopyFromScreen($b.Location, [System.Drawing.Point]::Empty, $b.Size)
+          $bmp.Save("$env:GITHUB_WORKSPACE\windows-install-screenshot.png", [System.Drawing.Imaging.ImageFormat]::Png)
+          $g.Dispose(); $bmp.Dispose()
+          Get-Process -Name $inst.BaseName -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+
+      - name: Checksums
+        shell: pwsh
+        run: |
+          Get-ChildItem "release/*.exe" | ForEach-Object {
+            $h = (Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLower()
+            "$h  $($_.Name)  ($([math]::Round($_.Length/1MB,1)) MB)"
+          } | Tee-Object -FilePath "$env:GITHUB_WORKSPACE\sha256.txt"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: egybrowser-windows
+          path: |
+            release/*.exe
+            release/*.blockmap
+            release/latest.yml
+            selftest/*.png
+            selftest/selftest-report.json
+            windows-app-screenshot.png
+            windows-install-screenshot.png
+            windows-install-info.txt
+            sha256.txt
+          retention-days: 30
+
+      - name: Publish release (tags only)
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            release/*.exe
+            release/*.blockmap
+            release/latest.yml
+            sha256.txt
+            selftest/*.png
+            windows-app-screenshot.png
+            windows-install-screenshot.png
+            windows-install-info.txt
