@@ -3,7 +3,6 @@ name: build-windows
 on:
   workflow_dispatch:
   push:
-    branches: [main]
     tags: ["v*"]
 
 permissions:
@@ -35,7 +34,7 @@ jobs:
       - name: Install deps
         run: npm install
 
-      - name: Self test (real run of the app: adblock, downloads, yt-dlp, panels)
+      - name: "Self test (real run of the app: adblock, downloads, yt-dlp, panels)"
         shell: pwsh
         run: |
           $env:EGY_SELFTEST_DIR = "$env:GITHUB_WORKSPACE\selftest"

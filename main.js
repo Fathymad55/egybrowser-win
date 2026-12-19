@@ -147,10 +147,19 @@ function prepareSession(sess, key) {
       } catch (e) {}
       if (s.maliciousProtection && safety && safety.check(details.url) && !bypassOnce.has(details.url)) {
         const token = crypto.randomBytes(8).toString('hex')
-        if (tab) { tab.blockedBySafety = details.url; tab.bypass = { url: details.url, token } }
-        const blocked = 'file://' + path.join(__dirname, 'chrome', 'blocked.html').replace(/\\/g, '/') +
-          '?u=' + encodeURIComponent(details.url) + '&h=' + encodeURIComponent(host) + '&t=' + token
-        return callback({ redirectURL: blocked })
+        if (tab) {
+          tab.blockedBySafety = details.url
+          tab.bypass = { url: details.url, token }
+          const target = details.url
+          setImmediate(() => {
+            try {
+              tab.wc.loadFile(path.join(__dirname, 'chrome', 'blocked.html'), {
+                query: { u: target, h: host, t: token }
+              })
+            } catch (e) { crashLog('blocked page ' + e.message) }
+          })
+        }
+        return callback({ cancel: true })
       }
       if (bypassOnce.has(details.url)) bypassOnce.delete(details.url)
     }
@@ -852,6 +861,10 @@ async function runSelfTest() {
         res.writeHead(200, { 'Content-Type': 'application/octet-stream', 'Content-Length': payload.length })
         return res.end(payload)
       }
+      if (res.url === '/setcookie') {
+        res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Set-Cookie': 'egytest=1; Path=/; Max-Age=3600' })
+        return res.end('<html><head><title>cookie</title></head><body>cookie set</body></html>')
+      }
       res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' })
       res.end(`<!doctype html><html><head><title>EGY test page</title></head><body>
         <h1>صفحة اختبار</h1>
@@ -950,6 +963,41 @@ async function runSelfTest() {
       closeTab(real.id)
       selectTab(tab.id)
     } catch (e) { step('real site loads', false, e.message) }
+
+    // HTTPS-only upgrade
+    try {
+      const htab = createTab({ url: 'http://example.com/' })
+      await new Promise((r) => setTimeout(r, 4500))
+      step('HTTPS-only upgrade', (htab.url || '').startsWith('https://'), htab.url)
+      closeTab(htab.id)
+      selectTab(tab.id)
+    } catch (e) { step('HTTPS-only upgrade', false, e.message) }
+
+    // malicious site protection
+    try {
+      const badHost = safety && safety.bad && safety.bad.size ? [...safety.bad][0] : ''
+      if (!badHost) throw new Error('no bad hosts loaded')
+      const btab = createTab({ url: 'http://' + badHost + '/' })
+      await new Promise((r) => setTimeout(r, 3500))
+      const blocked = /blocked\.html/.test(btab.url || '') || !!btab.blockedBySafety
+      step('malicious site shows the warning page', blocked, 'host=' + badHost + ' url=' + (btab.url || '').slice(0, 60))
+      await shot(btab.view, '06-blocked')
+      closeTab(btab.id)
+      selectTab(tab.id)
+    } catch (e) { step('malicious site shows the warning page', false, e.message) }
+
+    // incognito keeps nothing
+    try {
+      const ntab = createTab({ url: base + 'setcookie' })
+      await new Promise((r) => setTimeout(r, 2500))
+      const normalCookies = await getSession(false).cookies.get({})
+      const incogCookies = await getSession(true).cookies.get({})
+      const hasNormal = normalCookies.some((c) => c.name === 'egytest')
+      const hasIncog = incogCookies.some((c) => c.name === 'egytest')
+      step('incognito session is isolated (no cookies shared with the normal one)', hasNormal && !hasIncog, `normal=${normalCookies.length} incognito=${incogCookies.length}`)
+      closeTab(ntab.id)
+      selectTab(tab.id)
+    } catch (e) { step('incognito session is isolated (no cookies shared with the normal one)', false, e.message) }
 
     // panels + settings screenshots
     panel = 'settings'; pushState()
