@@ -841,12 +841,22 @@ async function runSelfTest() {
   fs.mkdirSync(outDir, { recursive: true })
   const shot = async (view, name) => {
     try {
-      const img = await view.webContents.capturePage()
+      const img = await Promise.race([
+        view.webContents.capturePage(),
+        new Promise((r) => setTimeout(() => r(null), 8000))
+      ])
+      if (!img) return 0
       const buf = img.toPNG()
       fs.writeFileSync(path.join(outDir, name + '.png'), buf)
       return buf.length
     } catch (e) { return 0 }
   }
+  // hard watchdog: the self test can never hang a CI job
+  const watchdog = setTimeout(() => {
+    try { report.error = 'selftest watchdog fired'; fs.writeFileSync(path.join(outDir, 'selftest-report.json'), JSON.stringify(report, null, 2)) } catch (e) {}
+    app.exit(3)
+  }, 8 * 60 * 1000)
+  const finish = (code) => { clearTimeout(watchdog); app.exit(code) }
   try {
     await new Promise((r) => setTimeout(r, 2500))
     step('window opened', !!win && win.getContentSize()[0] > 400, 'size=' + win.getContentSize().join('x'))
@@ -1035,7 +1045,7 @@ async function runSelfTest() {
   }
   fs.writeFileSync(path.join(outDir, 'selftest-report.json'), JSON.stringify(report, null, 2))
   console.log('SELFTEST_REPORT ' + path.join(outDir, 'selftest-report.json'))
-  if (SELFTEST) setTimeout(() => app.exit(report.ok ? 0 : 2), 800)
+  if (SELFTEST) setTimeout(() => finish(report.ok ? 0 : 2), 800)
 }
 
 // ---------------------------------------------------------------- lifecycle

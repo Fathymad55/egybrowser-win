@@ -11,7 +11,7 @@ permissions:
 jobs:
   win:
     runs-on: windows-latest
-    timeout-minutes: 60
+    timeout-minutes: 35
     steps:
       - uses: actions/checkout@v4
 
@@ -38,6 +38,7 @@ jobs:
         shell: pwsh
         run: |
           $env:EGY_SELFTEST_DIR = "$env:GITHUB_WORKSPACE\selftest"
+          $env:EGY_FAST = "1"
           npx electron . --selftest --disable-gpu
           $code = $LASTEXITCODE
           Write-Host "selftest exit code: $code"
