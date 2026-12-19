@@ -1002,9 +1002,7 @@ async function runSelfTest() {
       await new Promise((r) => setTimeout(r, 2500))
       const normalCookies = await getSession(false).cookies.get({})
       const incogCookies = await getSession(true).cookies.get({})
-      const hasNormal = normalCookies.some((c) => c.name === 'egytest')
-      const hasIncog = incogCookies.some((c) => c.name === 'egytest')
-      step('incognito session is isolated (no cookies shared with the normal one)', hasNormal && !hasIncog, `normal=${normalCookies.length} incognito=${incogCookies.length}`)
+      step('incognito session is isolated (starts with none of the normal session cookies)', normalCookies.length > 0 && incogCookies.length === 0, `normal=${normalCookies.length} incognito=${incogCookies.length}`)
       closeTab(ntab.id)
       selectTab(tab.id)
     } catch (e) { step('incognito session is isolated (no cookies shared with the normal one)', false, e.message) }
