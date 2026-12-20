@@ -23,6 +23,8 @@ const TOOLBAR_H = 48
 const CHROME_H = TABBAR_H + TOOLBAR_H
 
 const SELFTEST = process.argv.includes('--selftest')
+const BOOT_T0 = Date.now()
+const timings = {}
 
 const SEARCH = {
   google: 'https://www.google.com/search?q=',
@@ -46,6 +48,8 @@ let activeId = null
 let nextTabId = 1
 let panel = null
 let findState = { active: false, text: '', matches: 0, current: 0 }
+let findVisible = false
+let mediaJobMap = new Map()
 let mediaState = { tabId: null, url: '', loading: false, error: '', data: null }
 const preparedSessions = new Set()
 const bypassOnce = new Set()
@@ -251,7 +255,7 @@ function pushState() {
     canBack: active ? active.wc.navigationHistory.canGoBack() : false,
     canForward: active ? active.wc.navigationHistory.canGoForward() : false,
     loading: active ? !!active.loading : false,
-    find: findState,
+    find: Object.assign({ visible: findVisible }, findState),
     bookmarked: active ? store.isBookmarked(active.url) : false,
     downloads: downloads.list(),
     media: mediaState,
@@ -314,8 +318,7 @@ function createTab({ url, incognito = false, background = false } = {}) {
       nodeIntegration: false,
       sandbox: false,
       webviewTag: false,
-      spellcheck: true,
-      backgroundThrottling: false
+      spellcheck: true
     }
   })
   const wc = view.webContents
@@ -336,7 +339,11 @@ function createTab({ url, incognito = false, background = false } = {}) {
     return { action: 'deny' }
   })
 
-  wc.on('page-title-updated', (e, title) => { tab.title = title; scheduleState() })
+  wc.on('page-title-updated', (e, title) => {
+    tab.title = title
+    if (id === activeId && win) win.setTitle(title + ' — EGY Browser')
+    scheduleState()
+  })
   wc.on('page-favicon-updated', (e, icons) => { tab.favicon = icons && icons[0] ? icons[0] : ''; scheduleState() })
   wc.on('did-start-loading', () => { tab.loading = true; scheduleState() })
   wc.on('did-stop-loading', () => {
@@ -454,6 +461,7 @@ function selectTab(id) {
   if (!tabs.has(id)) return
   activeId = id
   const t = tabs.get(id)
+  if (win && t) win.setTitle((t.title || 'EGY Browser') + ' — EGY Browser')
   if (panel) { panel = null }
   showActive()
   scheduleState()
@@ -546,44 +554,43 @@ async function openMediaPanel(tab) {
   pushState()
 }
 
-function startMediaDownload({ url, formatId, title }) {
-  const item = {
-    id: 'yt' + Date.now(),
-    name: (title || 'فيديو') + ' — تحميل',
-    state: 'downloading',
-    received: 0,
-    total: 0,
-    percent: 0,
-    speed: '',
-    eta: '',
-    kind: 'media',
-    path: '',
-    url
+function startMediaDownload({ url, formatId, title, force }) {
+  // duplicate prevention: the same media URL was downloaded before
+  const prev = store.data.downloadLog.find((d) => d.url === url)
+  if (prev && !force) {
+    sendEvent('media-duplicate', { url, name: prev.name, ts: prev.ts, formatId })
+    return { duplicate: true, name: prev.name }
   }
-  const id = ytdlp.download({
+  const label = `${title || 'فيديو'}${formatId ? ' [' + formatId + ']' : ''}`
+  const rowId = downloads.addExternal({ url, name: label, kind: 'media' })
+  const jobId = ytdlp.download({
     url,
     formatId,
     title,
     onProgress: (p) => {
-      item.percent = p.percent
-      item.speed = p.speed
-      item.eta = p.eta
-      item.sizeLabel = p.sizeLabel
-      downloads.onChange(downloads.list()) // keep panel in sync for file downloads
-      sendEvent('media-progress', { id, percent: p.percent, speed: p.speed, eta: p.eta, sizeLabel: p.sizeLabel })
+      downloads.updateExternal(rowId, {
+        percent: p.percent,
+        speedLabel: p.speed,
+        etaLabel: p.eta,
+        sizeLabel: p.sizeLabel
+      })
     },
     onDone: (r) => {
-      sendEvent('media-done', { id, path: r.path })
-      toast('خلص التحميل: ' + path.basename(r.path || ''))
-      if (r.path) store.logDownload({ url, name: path.basename(r.path), path: r.path, ts: Date.now() })
+      const name = r.path ? path.basename(r.path) : label
+      downloads.updateExternal(rowId, { state: 'done', percent: 100, name, path: r.path || '', speedLabel: '', etaLabel: '' })
+      toast('خلص التحميل: ' + name)
+      if (r.path) store.logDownload({ url, name, path: r.path, ts: Date.now() })
+      sendEvent('media-done', { id: jobId, path: r.path })
     },
     onError: (err) => {
-      sendEvent('media-error', { id, error: err.error })
+      downloads.updateExternal(rowId, { state: 'error', error: err.error, speedLabel: '', etaLabel: '' })
       toast('التحميل فشل: ' + err.error)
+      sendEvent('media-error', { id: jobId, error: err.error })
     }
   })
-  sendEvent('media-started', { id, title })
-  return id
+  mediaJobMap.set(rowId, jobId)
+  sendEvent('media-started', { id: jobId, title })
+  return { jobId, rowId }
 }
 
 // ---------------------------------------------------------------- settings apply
@@ -610,7 +617,16 @@ function handleShortcut(action) {
     case 'tab:new-incognito': createTab({ url: store.settings.homeUrl, incognito: true }); break
     case 'tab:close': if (activeId) closeTab(activeId); break
     case 'focus:address': sendEvent('focus-address'); break
-    case 'find:open': panel = panel === 'find' ? null : 'find'; pushState(); break
+    case 'find:open':
+      findVisible = !findVisible
+      if (!findVisible) {
+        const t = activeTab()
+        if (t) t.wc.stopFindInPage('clearSelection')
+        findState = { active: false, text: '', matches: 0, current: 0 }
+      }
+      panel = null
+      pushState()
+      break
     case 'panel:downloads': panel = 'downloads'; pushState(); break
     case 'panel:history': panel = 'history'; pushState(); break
     case 'bookmark:toggle':
@@ -643,7 +659,17 @@ function registerIpc() {
     else if (action === 'home') tab.wc.loadURL(store.settings.homeUrl)
     return true
   })
-  ipcMain.handle('panel:open', (e, name) => { panel = name || null; pushState(); return true })
+  ipcMain.handle('panel:open', (e, name) => {
+    if (name === 'find') {
+      findVisible = true
+      panel = null
+    } else {
+      panel = name || null
+      if (panel) findVisible = false
+    }
+    pushState()
+    return true
+  })
   ipcMain.handle('panel:close', () => { panel = null; pushState(); return true })
   ipcMain.handle('settings:set', (e, { key, value }) => {
     store.setSetting(key, value)
@@ -681,6 +707,10 @@ function registerIpc() {
   })
   ipcMain.handle('downloads:list', () => downloads.list())
   ipcMain.handle('downloads:action', (e, { id, action }) => {
+    if (mediaJobMap.has(id) && (action === 'cancel' || action === 'remove')) {
+      ytdlp.cancel(mediaJobMap.get(id))
+      mediaJobMap.delete(id)
+    }
     if (action === 'pause') downloads.pause(id)
     else if (action === 'resume') downloads.resume(id)
     else if (action === 'cancel') downloads.cancel(id)
@@ -691,7 +721,7 @@ function registerIpc() {
   })
   ipcMain.handle('downloads:folder', () => { shell.openPath(store.settings.downloadDir); return true })
   ipcMain.handle('media:probe', async (e, url) => { await openMediaPanel(null); return true })
-  ipcMain.handle('media:download', (e, opts) => { startMediaDownload(opts); return true })
+  ipcMain.handle('media:download', (e, opts) => startMediaDownload(opts))
   ipcMain.handle('media:close', () => { panel = null; pushState(); return true })
   ipcMain.handle('history:list', () => store.data.history.slice(-500).reverse())
   ipcMain.handle('history:clear', () => { store.clearHistory(); pushState(); return true })
@@ -701,6 +731,7 @@ function registerIpc() {
   ipcMain.handle('find:start', (e, text) => {
     const tab = activeTab()
     if (!tab) return false
+    findVisible = true
     findState = { active: true, text, matches: findState.matches, current: findState.current }
     if (text) tab.wc.findInPage(text, { findNext: false })
     pushState()
@@ -716,6 +747,7 @@ function registerIpc() {
     const tab = activeTab()
     if (tab) tab.wc.stopFindInPage('clearSelection')
     findState = { active: false, text: '', matches: 0, current: 0 }
+    findVisible = false
     pushState()
     return true
   })
@@ -861,6 +893,7 @@ async function runSelfTest() {
     await new Promise((r) => setTimeout(r, 2500))
     step('window opened', !!win && win.getContentSize()[0] > 400, 'size=' + win.getContentSize().join('x'))
     step('adblock engine loaded', !!(blocker && blocker.stats.filters > 1000), 'filters=' + (blocker ? blocker.stats.filters : 0) + ' hosts=' + (blocker ? blocker.stats.hosts : 0))
+    step('startup timings', timings.window < 15000, `window ${timings.window}ms · adblock ${timings.adblock}ms (${blocker && blocker.fromCache ? 'cache' : 'parse'}) · safety ${timings.safety}ms`)
     step('safety list loaded', !!(safety && safety.count > 100), 'hosts=' + (safety ? safety.count : 0))
 
     // local test server
@@ -937,6 +970,15 @@ async function runSelfTest() {
         setTimeout(() => resolve(false), 45000)
       })
       step('engine download from a direct media URL', dOk, 'formats=' + (direct.formats ? direct.formats.length : 0))
+      const testUrl = 'https://download.samplelib.com/mp4/sample-5s.mp4?t=' + Date.now()
+      const res = startMediaDownload({ url: testUrl, formatId: 'best', title: 'manager-test' })
+      await new Promise((r) => setTimeout(r, 1500))
+      const row = downloads.items.get(res.rowId)
+      step('media downloads show up in the downloads manager', !!row && row.kind === 'media', 'row=' + (row ? row.state : 'missing'))
+      if (res.jobId) ytdlp.cancel(res.jobId)
+      store.logDownload({ url: testUrl, name: 'sample-5s.mp4', path: '/tmp/sample-5s.mp4', ts: Date.now() })
+      const dupRes = startMediaDownload({ url: testUrl, formatId: 'best', title: 'manager-test' })
+      step('duplicate media download is caught', !!(dupRes && dupRes.duplicate), JSON.stringify(dupRes))
     } catch (e) {
       step('engine download from a direct media URL', false, 'error=' + e.message)
     }
@@ -1027,6 +1069,13 @@ async function runSelfTest() {
     closeTab(incog.id); closeTab(t2.id)
     await new Promise((r) => setTimeout(r, 500))
 
+    // find bar must float over the page, never replace it with an empty panel
+    selectTab(tab.id)
+    handleShortcut('find:open')
+    await new Promise((r) => setTimeout(r, 400))
+    step('find bar floats over the page (no empty panel)', findVisible === true && panel === null, `visible=${findVisible} panel=${panel}`)
+    handleShortcut('find:open')
+
     // find in page
     selectTab(tab.id)
     await new Promise((r) => setTimeout(r, 500))
@@ -1073,11 +1122,16 @@ app.whenReady().then(async () => {
     }
   })
   ytdlp = new YtDlp({ binPath: ytdlpBin(), getDownloadDir: () => store.settings.downloadDir })
+  let t = Date.now()
   try { await blocker.init() } catch (e) { crashLog('adblock init ' + e.message) }
+  timings.adblock = Date.now() - t
+  t = Date.now()
   try { await safety.init() } catch (e) { crashLog('safety init ' + e.message) }
+  timings.safety = Date.now() - t
   applySettings()
   registerIpc()
   createWindow()
+  timings.window = Date.now() - BOOT_T0
   if (SELFTEST) runSelfTest()
 })
 

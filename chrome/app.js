@@ -34,6 +34,9 @@ api.onEvent((name, data) => {
     toast('خلص التحميل')
   } else if (name === 'media-error') {
     toast('التحميل فشل: ' + data.error)
+  } else if (name === 'media-duplicate') {
+    panelData.dup = data
+    renderPanel()
   }
 })
 
@@ -88,6 +91,14 @@ function renderToolbar() {
     if (a === 'back') b.disabled = !state.canBack
     if (a === 'forward') b.disabled = !state.canForward
   })
+  const rb = el('reloadBtn')
+  if (rb) {
+    rb.dataset.act = state.loading ? 'stop' : 'reload'
+    rb.innerHTML = state.loading
+      ? '<svg viewBox="0 0 24 24"><rect x="7" y="7" width="10" height="10" rx="2"/></svg>'
+      : '<svg viewBox="0 0 24 24"><path d="M20 12a8 8 0 1 1-2.34-5.66"/><path d="M20 4v4h-4"/></svg>'
+    rb.title = state.loading ? 'وقف' : 'تحديث'
+  }
   const addr = el('address')
   const active = state.tabs.find((t) => t.id === state.activeId)
   if (document.activeElement !== addr && active) {
@@ -256,7 +267,7 @@ function downloadsHtml() {
       : d.state === 'waiting' ? '<span class="badgepill">مستني مكان الحفظ</span>'
       : d.state === 'cancelled' ? '<span class="badgepill">اتلغى</span>' : '<span class="badgepill">بيتحمّل</span>'
     const acts = []
-    if (d.state === 'downloading') acts.push(`<button class="btn small" data-a="dl" data-id="${d.id}" data-v="pause">إيقاف</button>`)
+    if (d.state === 'downloading' && d.kind !== 'media') acts.push(`<button class="btn small" data-a="dl" data-id="${d.id}" data-v="pause">إيقاف</button>`)
     if (d.state === 'paused') acts.push(`<button class="btn small accent" data-a="dl" data-id="${d.id}" data-v="resume">استكمال</button>`)
     if (d.state === 'downloading' || d.state === 'paused') acts.push(`<button class="btn small danger" data-a="dl" data-id="${d.id}" data-v="cancel">إلغاء</button>`)
     if (d.state === 'done') {
@@ -266,7 +277,7 @@ function downloadsHtml() {
     acts.push(`<button class="btn small danger" data-a="dl" data-id="${d.id}" data-v="remove">حذف</button>`)
     return `<div class="dl">
       <div class="top"><span class="name">${esc(d.name)} ${d.duplicate ? '<span class="badgepill">اتنزّل قبل كده</span>' : ''}</span>
-        <span class="meta">${pill} ${d.state === 'downloading' ? `${d.percent}% · ${esc(d.speed || '')} ${d.eta ? '· باقي ' + esc(d.eta) : ''}` : esc(d.sizeLabel || '')}</span></div>
+        <span class="meta">${pill} <span dir="ltr">${d.state === 'downloading' ? `${d.percent}% · ${esc(d.speed || '')} ${d.eta ? '· ' + esc(d.eta) : ''}` : esc(d.sizeLabel || '')}</span></span></div>
       <div class="bar"><i style="width:${d.percent || 0}%"></i></div>
       ${d.error ? `<small style="color:var(--danger)">${esc(d.error)}</small>` : ''}
       <div class="acts">${acts.join('')}</div>
@@ -323,12 +334,18 @@ function mediaHtml() {
       <div class="fl"><b>${esc(f.label)}</b><small>${esc(f.sizeLabel || '')} ${f.kind === 'video' ? '· من غير صوت (ملف منفصل)' : ''}</small></div>
       <button class="btn small accent" data-a="media-dl" data-f="${esc(f.id)}">تحميل</button></div>`).join('')
   }
-  const jobs = Object.values(mediaJobs).map((j) => `<div class="dl" id="job-${j.id}">
-      <div class="top"><span class="name">جاري التحميل</span><span class="meta">${j.percent || 0}% · ${esc(j.speed || '')}</span></div>
+  const jobs = (state.downloads || []).filter((d) => d.kind === 'media' && d.state === 'downloading').map((j) => `<div class="dl">
+      <div class="top"><span class="name">${esc(j.name)}</span><span class="meta" dir="ltr">${j.percent || 0}% · ${esc(j.speed || '')} ${j.eta ? '· ' + esc(j.eta) : ''}</span></div>
       <div class="bar"><i style="width:${j.percent || 0}%"></i></div></div>`).join('')
+  const dup = panelData.dup
+  const dupBar = dup && dup.url === d.url ? `<div class="row" style="background:rgba(255,193,7,.12);border-radius:10px;padding:10px;margin:8px 0">
+      <div class="label"><span>الفيديو ده اتنزّل قبل كده</span><small>${esc(dup.name)}</small></div>
+      <button class="btn small accent" data-a="media-force" data-f="${esc(dup.formatId || '')}">تحميل تاني</button>
+    </div>` : ''
   return panelShell('تحميل من الصفحة', `<div class="card">
     <div class="row"><div class="label"><span>${esc(d.title || 'فيديو')}</span><small dir="ltr">${esc(d.url)}</small></div>
       <span class="val">${d.formats.length} جودة</span></div>
+    ${dupBar}
     ${jobs}
     ${group('both', 'صوت وصورة')}
     ${group('video', 'فيديو بس')}
@@ -361,7 +378,7 @@ function aboutHtml() {
 
 function renderFind() {
   const bar = el('findbar')
-  if (!state || !state.find || !state.find.active) { bar.classList.add('hidden'); return }
+  if (!state || !state.find || !state.find.visible) { bar.classList.add('hidden'); return }
   bar.classList.remove('hidden')
   el('findcount').textContent = `${state.find.current || 0}/${state.find.matches || 0}`
 }
@@ -388,8 +405,11 @@ document.addEventListener('click', async (e) => {
     if (t.tagName === 'SELECT') {
       api.invoke('settings:set', { key: t.dataset.k, value: t.value })
     } else {
-      const cur = state.settings[t.dataset.k]
-      api.invoke('settings:set', { key: t.dataset.k, value: !cur })
+      const key = t.dataset.k
+      const next = !state.settings[key]
+      api.invoke('settings:set', { key, value: next })
+      if (key === 'askDownload' && next) api.invoke('settings:set', { key: 'autoDownload', value: false })
+      if (key === 'autoDownload' && next) api.invoke('settings:set', { key: 'askDownload', value: false })
     }
     return
   }
@@ -422,7 +442,14 @@ document.addEventListener('click', async (e) => {
   if (a === 'media-retry') { api.invoke('media:probe', state.media.url); return }
   if (a === 'goby-get') { const r = await api.invoke('goby:get', state.media && state.media.url ? state.media.url : ''); if (r) toast('اتفتح في Goby Get'); return }
   if (a === 'media-dl') {
-    api.invoke('media:download', { url: state.media.data.url, formatId: t.dataset.f, title: state.media.data.title })
+    panelData.dup = null
+    const res = await api.invoke('media:download', { url: state.media.data.url, formatId: t.dataset.f, title: state.media.data.title })
+    if (res && res.duplicate) toast('ده اتنزّل قبل كده — دوس «تحميل تاني» لو عايز نسخة جديدة')
+    return
+  }
+  if (a === 'media-force') {
+    panelData.dup = null
+    await api.invoke('media:download', { url: state.media.data.url, formatId: t.dataset.f || undefined, title: state.media.data.title, force: true })
     return
   }
   if (a === 'us-add') { panelData.usForm = true; renderPanel(); return }
