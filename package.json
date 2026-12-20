@@ -1,7 +1,7 @@
 {
   "name": "egybrowser-win",
   "productName": "EGY Browser",
-  "version": "1.1.0",
+  "version": "1.1.1",
   "description": "EGY Browser for Windows — tabs, ad blocker, malicious site protection, built-in downloader and yt-dlp media engine",
   "main": "main.js",
   "author": "Fathy Ahmed",

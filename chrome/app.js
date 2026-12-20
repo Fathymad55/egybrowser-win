@@ -157,9 +157,16 @@ function switchRow(label, sub, key, on) {
     <button class="switch ${on ? 'on' : ''}" data-a="set" data-k="${key}" data-v="toggle"></button></div>`
 }
 
-function renderPanel() {
+function renderPanel(force) {
   const panel = el('panel')
-  if (!state.panel) { panel.classList.add('hidden'); panel.innerHTML = ''; return }
+  if (!state.panel) { panel.classList.add('hidden'); panel.innerHTML = ''; panel.dataset.kind = ''; return }
+  // never rebuild the panel under the user's cursor while they are typing in it
+  const active = document.activeElement
+  if (!force && panel.dataset.kind === state.panel && active && panel.contains(active) &&
+      /^(INPUT|TEXTAREA|SELECT)$/.test(active.tagName)) {
+    return
+  }
+  panel.dataset.kind = state.panel
   panel.classList.remove('hidden')
   let html = ''
   if (state.panel === 'settings') html = settingsHtml()
@@ -426,7 +433,7 @@ document.addEventListener('click', async (e) => {
     await api.invoke('settings:clear', opts)
     panelData.history = null
     panelData.bookmarks = null
-    renderPanel()
+    renderPanel(true)
     return
   }
   if (a === 'allowed-clear') { api.invoke('settings:set', { key: 'allowedSites', value: [] }); return }
@@ -452,8 +459,8 @@ document.addEventListener('click', async (e) => {
     await api.invoke('media:download', { url: state.media.data.url, formatId: t.dataset.f || undefined, title: state.media.data.title, force: true })
     return
   }
-  if (a === 'us-add') { panelData.usForm = true; renderPanel(); return }
-  if (a === 'us-cancel') { panelData.usForm = false; renderPanel(); return }
+  if (a === 'us-add') { panelData.usForm = true; renderPanel(true); return }
+  if (a === 'us-cancel') { panelData.usForm = false; renderPanel(true); return }
   if (a === 'us-save') {
     const name = el('usName').value.trim()
     const match = el('usMatch').value.trim() || '*'
@@ -461,12 +468,12 @@ document.addEventListener('click', async (e) => {
     if (!code.trim()) { toast('اكتب كود السكربت'); return }
     await api.invoke('userscripts:save', { name: name || 'سكربت', match, code })
     panelData.usForm = false
-    renderPanel()
+    renderPanel(true)
     return
   }
   if (a === 'us-del') { await api.invoke('userscripts:delete', v); renderPanel(); return }
-  if (a === 'crash-refresh') { panelData.crash = await api.invoke('crashlog:read'); renderPanel(); return }
-  if (a === 'crash-clear') { await api.invoke('crashlog:clear'); panelData.crash = ''; renderPanel(); return }
+  if (a === 'crash-refresh') { panelData.crash = await api.invoke('crashlog:read'); renderPanel(true); return }
+  if (a === 'crash-clear') { await api.invoke('crashlog:clear'); panelData.crash = ''; renderPanel(true); return }
 })
 
 document.querySelectorAll('[data-act]').forEach((b) => {
